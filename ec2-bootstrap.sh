@@ -6,13 +6,13 @@ export AWS_REGION=us-east-1 AWS_DEFAULT_REGION=us-east-1
 # 2. Спільна функція очікування готовності MySQL та API
 wait_for() {
     local attempt
-    for (( attempt=1; attempt<=90; attempt++ )); do
+    for (( attempt=1; attempt<90; attempt++ )); do
         if "$@" >/dev/null 2>&1; then
             return 0
         fi
         sleep 4
     done
-    return 1
+    "$@"
 }
 
 # 3. Завантаження конфігурації з S3 та сертифіката RDS
@@ -28,10 +28,25 @@ curl -fSs --retry 5 --max-time 15 https://truststore.pki.rds.amazonaws.com/globa
 chmod 0644 "$DB_CA"
 
 # 4. Встановлення системних залежностей
-dnf install -y git python3-pip mariadb105
+install_packages() {
+    local attempt
+    for (( attempt=1; attempt<=8; attempt++ )); do
+        if dnf --refresh install -y "$@"; then
+            return 0
+        fi
+        printf '[%s] Встановлення пакетів не вдалося. Спроба %s із 8.\n' "$ROLE" "$attempt" >&2
+        if (( attempt < 8 )); then
+            sleep 5
+        fi
+    done
+    return 1
+}
+
+packages=(git python3-pip mariadb105)
 if [[ $ROLE == shop ]]; then
-    dnf install -y awscli-2
+    packages+=(awscli-2)
 fi
+install_packages "${packages[@]}"
 
 # 5. Створення трьох баз MySQL та їхніх користувачів на етапі запуску Магазину
 if [[ $ROLE == shop ]]; then
@@ -84,7 +99,9 @@ chmod -R a+rX /opt/db-lab6
 
 # 8. Очікування готовності API Складу та Банку перед запуском Магазину
 if [[ $ROLE == shop ]]; then
+    printf 'Очікування API Складу: %s/health\n' "$WAREHOUSE_URL"
     wait_for curl -fsS --max-time 4 "$WAREHOUSE_URL/health"
+    printf 'Очікування API Банку: %s/health\n' "$BANK_URL"
     wait_for curl -fsS --max-time 4 "$BANK_URL/health"
 fi
 

@@ -111,7 +111,7 @@ bank_password=$(openssl rand -hex 24)
 backup_password=$(openssl rand -hex 24)
 
 config() {
-    printf 'DB_HOST=%s\nDB_PORT=3306\nDB_NAME=%s\nDB_USER=%s\nDB_PASSWORD=%s\nDB_CA=/etc/db-lab6/rds-ca.pem\n' \
+    printf 'DB_HOST=%s\nDB_PORT=3306\nDB_NAME=%s\nDB_USER=%s\nDB_PASSWORD=%s\nDB_CA=/etc/pki/tls/certs/db-lab6-rds-ca.pem\n' \
         "$db_host" "$1" "$1" "$2" > "$temp/$1.env"
 }
 

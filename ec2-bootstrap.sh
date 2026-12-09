@@ -5,8 +5,9 @@ export AWS_REGION=us-east-1 AWS_DEFAULT_REGION=us-east-1
 
 # 2. Спільна функція очікування готовності MySQL та API
 wait_for() {
-    local attempt
-    for (( attempt=1; attempt<90; attempt++ )); do
+    local attempts=$1 attempt
+    shift
+    for (( attempt=1; attempt<attempts; attempt++ )); do
         if "$@" >/dev/null 2>&1; then
             return 0
         fi
@@ -17,8 +18,7 @@ wait_for() {
 
 # 3. Завантаження конфігурації з S3 та сертифіката RDS
 config_dir=/etc/db-lab6
-# Сервісу потрібен доступ до TLS-сертифіката. Файли з паролями мають права 0600.
-install -d -m 0711 "$config_dir"
+install -d -m 0700 "$config_dir"
 setup_env=$(mktemp)
 trap 'rm -f -- "$setup_env"' EXIT
 curl -fSs --retry 10 --retry-all-errors --retry-max-time 90 --max-time 15 "$CONFIG_URL" -o "$setup_env"
@@ -55,7 +55,7 @@ if [[ $ROLE == shop ]]; then
     export MYSQL_PWD=$ADMIN_PASSWORD
     mysql_cli=(mysql --host="$DB_HOST" --port="$DB_PORT" --user=labadmin --connect-timeout=5
         --ssl-ca="$DB_CA" --ssl-verify-server-cert)
-    wait_for "${mysql_cli[@]}" -e 'SELECT 1'
+    wait_for 90 "${mysql_cli[@]}" -e 'SELECT 1'
     "${mysql_cli[@]}" <<SQL
 CREATE DATABASE IF NOT EXISTS shop;
 CREATE DATABASE IF NOT EXISTS warehouse;
@@ -88,7 +88,7 @@ rm -f -- "$setup_env"
 
 # 6. Перевірка доступу сервісу до його бази
 export MYSQL_PWD=$DB_PASSWORD
-wait_for mysql --host="$DB_HOST" --port="$DB_PORT" --user="$DB_USER" --connect-timeout=5 \
+wait_for 90 mysql --host="$DB_HOST" --port="$DB_PORT" --user="$DB_USER" --connect-timeout=5 \
     --ssl-ca="$DB_CA" --ssl-verify-server-cert "$DB_NAME" -e 'SELECT 1'
 unset MYSQL_PWD DB_PASSWORD
 
@@ -98,13 +98,17 @@ git clone --depth 1 "$REPO" /opt/db-lab6
 python3 -m venv /opt/db-lab6/.venv
 /opt/db-lab6/.venv/bin/python -m pip install -r /opt/db-lab6/requirements.txt
 chmod -R a+rX /opt/db-lab6
+if ! runuser -u db-lab6 -- test -r "$DB_CA"; then
+    printf '[%s] Користувач db-lab6 не може прочитати TLS-сертифікат %s.\n' "$ROLE" "$DB_CA" >&2
+    exit 1
+fi
 
 # 8. Очікування готовності API Складу та Банку перед запуском Магазину
 if [[ $ROLE == shop ]]; then
-    printf 'Очікування API Складу: %s/health\n' "$WAREHOUSE_URL"
-    wait_for curl -fsS --max-time 4 "$WAREHOUSE_URL/health"
-    printf 'Очікування API Банку: %s/health\n' "$BANK_URL"
-    wait_for curl -fsS --max-time 4 "$BANK_URL/health"
+    printf 'Waiting API warehouse: %s/health\n' "$WAREHOUSE_URL"
+    wait_for 90 curl -fsS --max-time 4 "$WAREHOUSE_URL/health"
+    printf 'Waiting API bank: %s/health\n' "$BANK_URL"
+    wait_for 90 curl -fsS --max-time 4 "$BANK_URL/health"
 fi
 
 # 9. Налаштування та запуск сервісу через systemd
@@ -129,4 +133,10 @@ RestartSec=2
 [Install]
 WantedBy=multi-user.target
 UNIT
-systemctl enable --now db-lab6.service
+if ! systemctl enable --now db-lab6.service ||
+    ! wait_for 15 curl -fsS --max-time 2 "http://127.0.0.1:$PORT/health"; then
+    printf '[%s] Сервіс не запустився на порту %s. Журнал служби:\n' "$ROLE" "$PORT" >&2
+    journalctl -b -u db-lab6.service -n 60 --no-pager >&2 || true
+    exit 1
+fi
+printf '[%s] API відповідає на порту %s.\n' "$ROLE" "$PORT"

@@ -84,7 +84,7 @@ done
 # 8. Створення групи підмереж і запуск MySQL RDS
 aws rds create-db-subnet-group --db-subnet-group-name "$name" \
     --db-subnet-group-description "Lab 6 MySQL subnets" --subnet-ids "${subnets[@]}" --tags "$tags" >/dev/null
-admin_password=$(openssl rand -hex 24)
+admin_password=$(openssl rand -hex 16)
 aws rds create-db-instance --db-instance-identifier "$name" --engine mysql \
     --db-instance-class db.t3.micro --allocated-storage 20 --storage-type gp3 \
     --master-username labadmin --master-user-password "$admin_password" \

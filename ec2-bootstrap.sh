@@ -1,0 +1,93 @@
+# 1. Налаштування Bash і регіону AWS
+set -euo pipefail
+umask 077
+export AWS_REGION=us-east-1 AWS_DEFAULT_REGION=us-east-1
+
+# 2. Спільна функція очікування готовності MySQL та API
+wait_for() {
+    local attempt
+    for (( attempt=1; attempt<=90; attempt++ )); do
+        if "$@" >/dev/null 2>&1; then
+            return 0
+        fi
+        sleep 4
+    done
+    return 1
+}
+
+# 3. Завантаження конфігурації з S3 та сертифіката RDS
+config_dir=/etc/db-lab6
+install -d -m 0700 "$config_dir"
+setup_env=$(mktemp)
+trap 'rm -f -- "$setup_env"' EXIT
+curl -fSs --retry 10 --retry-all-errors --retry-max-time 90 --max-time 15 "$CONFIG_URL" -o "$setup_env"
+source "$setup_env"
+grep -E '^(DB_|RECEIPTS_BUCKET=|WAREHOUSE_URL=|BANK_URL=)' "$setup_env" > "$config_dir/service.env"
+printf 'AWS_REGION=%s\nAWS_DEFAULT_REGION=%s\n' "$AWS_REGION" "$AWS_DEFAULT_REGION" >> "$config_dir/service.env"
+curl -fSs --retry 5 --max-time 15 https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem -o "$DB_CA"
+chmod 0644 "$DB_CA"
+
+# 4. Встановлення системних залежностей
+dnf install -y git python3-pip mariadb105
+
+# 5. Створення трьох баз MySQL та їхніх користувачів на етапі запуску Магазину
+if [[ $ROLE == shop ]]; then
+    export MYSQL_PWD=$ADMIN_PASSWORD
+    mysql_cli=(mysql --host="$DB_HOST" --port="$DB_PORT" --user=labadmin --connect-timeout=5
+        --ssl-ca="$DB_CA" --ssl-verify-server-cert)
+    wait_for "${mysql_cli[@]}" -e 'SELECT 1'
+    "${mysql_cli[@]}" <<SQL
+CREATE DATABASE IF NOT EXISTS shop;
+CREATE DATABASE IF NOT EXISTS warehouse;
+CREATE DATABASE IF NOT EXISTS bank;
+CREATE USER IF NOT EXISTS 'shop'@'%' IDENTIFIED BY '$DB_PASSWORD';
+CREATE USER IF NOT EXISTS 'warehouse'@'%' IDENTIFIED BY '$WAREHOUSE_PASSWORD';
+CREATE USER IF NOT EXISTS 'bank'@'%' IDENTIFIED BY '$BANK_PASSWORD';
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE ON shop.* TO 'shop'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE ON warehouse.* TO 'warehouse'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE ON bank.* TO 'bank'@'%';
+SQL
+    unset ADMIN_PASSWORD WAREHOUSE_PASSWORD BANK_PASSWORD
+fi
+rm -f -- "$setup_env"
+
+# 6. Перевірка доступу сервісу до його бази
+export MYSQL_PWD=$DB_PASSWORD
+wait_for mysql --host="$DB_HOST" --port="$DB_PORT" --user="$DB_USER" --connect-timeout=5 \
+    --ssl-ca="$DB_CA" --ssl-verify-server-cert "$DB_NAME" -e 'SELECT 1'
+unset MYSQL_PWD DB_PASSWORD
+
+# 7. Клонування репозиторію та встановлення залежностей Python
+useradd --system --shell /sbin/nologin db-lab6
+git clone --depth 1 "$REPO" /opt/db-lab6
+python3 -m venv /opt/db-lab6/.venv
+/opt/db-lab6/.venv/bin/python -m pip install -r /opt/db-lab6/requirements.txt
+chmod -R a+rX /opt/db-lab6
+
+# 8. Очікування готовності API Складу та Банку перед запуском Магазину
+if [[ $ROLE == shop ]]; then
+    wait_for curl -fsS --max-time 4 "$WAREHOUSE_URL/health"
+    wait_for curl -fsS --max-time 4 "$BANK_URL/health"
+fi
+
+# 9. Налаштування та запуск сервісу через systemd
+cat > /etc/systemd/system/db-lab6.service <<UNIT
+[Unit]
+Description=DB Lab 6 $ROLE
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=db-lab6
+WorkingDirectory=/opt/db-lab6
+EnvironmentFile=$config_dir/service.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/db-lab6/.venv/bin/python -m uvicorn app.$ROLE:app --host 0.0.0.0 --port $PORT
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl enable --now db-lab6.service

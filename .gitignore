@@ -1,0 +1,5 @@
+.deploy/
+.env
+*.pem
+__pycache__/
+.venv/

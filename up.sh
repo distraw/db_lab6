@@ -40,6 +40,7 @@ read -r -a subnets <<< "$subnet_ids"
 name="db-lab6-$(openssl rand -hex 6)"
 bucket="$name-$account"
 tags="Key=LabDeployment,Value=$name"
+deployment_tag="{\"Key\":\"LabDeployment\",\"Value\":\"$name\"}"
 mkdir .deploy
 printf '%s %s\n' "$account" "$name" > .deploy/state
 temp=$(mktemp -d)
@@ -55,7 +56,7 @@ trap cleanup EXIT
 # 6. Створення груп безпеки для трьох EC2 та RDS
 create_sg() {
     aws ec2 create-security-group --vpc-id "$vpc" --group-name "$name-$1" \
-        --description "Lab 6 $1" --tag-specifications "ResourceType=security-group,Tags=[$tags]" \
+        --description "Lab 6 $1" --tag-specifications "[{\"ResourceType\":\"security-group\",\"Tags\":[$deployment_tag]}]" \
         --query GroupId --output text
 }
 
@@ -130,7 +131,7 @@ launch() {
         --subnet-id "${subnets[0]}" --security-group-ids "$sg" --associate-public-ip-address \
         --metadata-options 'HttpTokens=required,HttpEndpoint=enabled' \
         --user-data "file://$temp/$role.user-data" \
-        --tag-specifications "ResourceType=instance,Tags=[$tags,{Key=Name,Value=$name-$role}]" \
+        --tag-specifications "[{\"ResourceType\":\"instance\",\"Tags\":[$deployment_tag,{\"Key\":\"Name\",\"Value\":\"$name-$role\"}]}]" \
         ${key_options[@]+"${key_options[@]}"} "$@" --query 'Instances[0].[InstanceId,PrivateIpAddress]' --output text
 }
 

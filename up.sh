@@ -107,6 +107,7 @@ db_host=$(aws rds describe-db-instances --db-instance-identifier "$name" \
 shop_password=$(openssl rand -hex 24)
 warehouse_password=$(openssl rand -hex 24)
 bank_password=$(openssl rand -hex 24)
+backup_password=$(openssl rand -hex 24)
 
 config() {
     printf 'DB_HOST=%s\nDB_PORT=3306\nDB_NAME=%s\nDB_USER=%s\nDB_PASSWORD=%s\nDB_CA=/etc/db-lab6/rds-ca.pem\n' \
@@ -152,8 +153,8 @@ config shop "$shop_password"
 {
     printf 'RECEIPTS_BUCKET=%s\nWAREHOUSE_URL=http://%s:8081\nBANK_URL=http://%s:8082\n' \
         "$bucket" "$warehouse_ip" "$bank_ip"
-    printf 'ADMIN_PASSWORD=%s\nWAREHOUSE_PASSWORD=%s\nBANK_PASSWORD=%s\n' \
-        "$admin_password" "$warehouse_password" "$bank_password"
+    printf 'ADMIN_PASSWORD=%s\nWAREHOUSE_PASSWORD=%s\nBANK_PASSWORD=%s\nBACKUP_PASSWORD=%s\n' \
+        "$admin_password" "$warehouse_password" "$bank_password" "$backup_password"
 } >> "$temp/shop.env"
 shop=$(launch shop "$shop_sg" 8080 --iam-instance-profile Name=LabInstanceProfile)
 read -r shop_id _ <<< "$shop"

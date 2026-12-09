@@ -29,6 +29,9 @@ chmod 0644 "$DB_CA"
 
 # 4. Встановлення системних залежностей
 dnf install -y git python3-pip mariadb105
+if [[ $ROLE == shop ]]; then
+    dnf install -y awscli-2
+fi
 
 # 5. Створення трьох баз MySQL та їхніх користувачів на етапі запуску Магазину
 if [[ $ROLE == shop ]]; then
@@ -43,11 +46,26 @@ CREATE DATABASE IF NOT EXISTS bank;
 CREATE USER IF NOT EXISTS 'shop'@'%' IDENTIFIED BY '$DB_PASSWORD';
 CREATE USER IF NOT EXISTS 'warehouse'@'%' IDENTIFIED BY '$WAREHOUSE_PASSWORD';
 CREATE USER IF NOT EXISTS 'bank'@'%' IDENTIFIED BY '$BANK_PASSWORD';
+CREATE USER IF NOT EXISTS 'labbackup'@'%' IDENTIFIED BY '$BACKUP_PASSWORD' REQUIRE SSL;
 GRANT SELECT, INSERT, UPDATE, DELETE, CREATE ON shop.* TO 'shop'@'%';
 GRANT SELECT, INSERT, UPDATE, DELETE, CREATE ON warehouse.* TO 'warehouse'@'%';
 GRANT SELECT, INSERT, UPDATE, DELETE, CREATE ON bank.* TO 'bank'@'%';
+GRANT SELECT, SHOW VIEW ON shop.* TO 'labbackup'@'%';
+GRANT SELECT, SHOW VIEW ON warehouse.* TO 'labbackup'@'%';
+GRANT SELECT, SHOW VIEW ON bank.* TO 'labbackup'@'%';
 SQL
-    unset ADMIN_PASSWORD WAREHOUSE_PASSWORD BANK_PASSWORD
+    # Окремий файл доступу до MySQL лише для користувача root.
+    cat > "$config_dir/backup.cnf" <<CONFIG
+[client]
+host=$DB_HOST
+port=$DB_PORT
+user=labbackup
+password=$BACKUP_PASSWORD
+ssl-ca=$DB_CA
+ssl-verify-server-cert
+CONFIG
+    chmod 0600 "$config_dir/backup.cnf"
+    unset MYSQL_PWD ADMIN_PASSWORD WAREHOUSE_PASSWORD BANK_PASSWORD BACKUP_PASSWORD
 fi
 rm -f -- "$setup_env"
 

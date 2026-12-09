@@ -17,13 +17,15 @@ wait_for() {
 
 # 3. Завантаження конфігурації з S3 та сертифіката RDS
 config_dir=/etc/db-lab6
-install -d -m 0700 "$config_dir"
+# Сервісу потрібен доступ до TLS-сертифіката. Файли з паролями мають права 0600.
+install -d -m 0711 "$config_dir"
 setup_env=$(mktemp)
 trap 'rm -f -- "$setup_env"' EXIT
 curl -fSs --retry 10 --retry-all-errors --retry-max-time 90 --max-time 15 "$CONFIG_URL" -o "$setup_env"
 source "$setup_env"
 grep -E '^(DB_|RECEIPTS_BUCKET=|WAREHOUSE_URL=|BANK_URL=)' "$setup_env" > "$config_dir/service.env"
 printf 'AWS_REGION=%s\nAWS_DEFAULT_REGION=%s\n' "$AWS_REGION" "$AWS_DEFAULT_REGION" >> "$config_dir/service.env"
+chmod 0600 "$config_dir/service.env"
 curl -fSs --retry 5 --max-time 15 https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem -o "$DB_CA"
 chmod 0644 "$DB_CA"
 
@@ -119,6 +121,8 @@ WorkingDirectory=/opt/db-lab6
 EnvironmentFile=$config_dir/service.env
 Environment=PYTHONDONTWRITEBYTECODE=1
 ExecStart=/opt/db-lab6/.venv/bin/python -m uvicorn app.$ROLE:app --host 0.0.0.0 --port $PORT
+StandardOutput=journal+console
+StandardError=journal+console
 Restart=always
 RestartSec=2
 
